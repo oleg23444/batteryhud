@@ -14,13 +14,16 @@ public sealed class Scanner
 $ErrorActionPreference='SilentlyContinue'
 $bat='{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2'
 $con='{83DA6326-97A6-4088-9453-A1923F573B29} 15'
+$devs = @(Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match '^(BTHENUM|BTHLE|BTH|HID|USB)\\' })
+$names = @{}; foreach ($d in $devs) { $names[$d.InstanceId] = $d.FriendlyName }
+$ids = @($devs | ForEach-Object { $_.InstanceId })
 $out=@()
-Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match '^(BTHENUM|BTHLE|BTH|HID|USB)\\' } | ForEach-Object {
-  $b = Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName $bat
-  if ($b -and $b.Data -ne $null -and $b.Type -ne 'Empty') {
-    $c = Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName $con
-    $conn = $true; if ($c -and $c.Data -ne $null) { $conn = [bool]$c.Data }
-    $out += [pscustomobject]@{ id=$_.InstanceId; name=$_.FriendlyName; pct=[int]$b.Data; conn=$conn }
+if ($ids.Count -gt 0) {
+  $bs = @(Get-PnpDeviceProperty -InstanceId $ids -KeyName $bat | Where-Object { $_.Data -ne $null -and $_.Type -ne 'Empty' })
+  $cs = @{}; foreach ($c in @(Get-PnpDeviceProperty -InstanceId $ids -KeyName $con)) { if ($c.Data -ne $null) { $cs[$c.InstanceId] = [bool]$c.Data } }
+  foreach ($b in $bs) {
+    $conn = $true; if ($cs.ContainsKey($b.InstanceId)) { $conn = $cs[$b.InstanceId] }
+    $out += [pscustomobject]@{ id=$b.InstanceId; name=$names[$b.InstanceId]; pct=[int]$b.Data; conn=$conn }
   }
 }
 ConvertTo-Json -InputObject @($out) -Compress
@@ -34,7 +37,7 @@ ConvertTo-Json -InputObject @($out) -Compress
         var list = new List<DeviceReading>();
         try
         {
-            var raw = await Task.Run(RunPowerShell).ConfigureAwait(false);
+            var raw = await Task.Run(() => RunPowerShell()).ConfigureAwait(false);
             LastRaw = raw;
             list.AddRange(BatteryParser.Parse(raw));
             LastError = "";
@@ -53,9 +56,23 @@ ConvertTo-Json -InputObject @($out) -Compress
         return list;
     }
 
-    private static string RunPowerShell()
+    // Для діагностики: усі «мишоподібні» та HID-пристрої з виробником і VID/PID, щоб зрозуміти, чому заряд не видно.
+    private const string DiagScript = @"
+[Console]::OutputEncoding=[Text.Encoding]::UTF8
+$ErrorActionPreference='SilentlyContinue'
+Get-PnpDevice -PresentOnly | Where-Object { $_.Class -in 'Mouse','HIDClass','Bluetooth','Keyboard' -or $_.FriendlyName -match 'mouse|миш|receiver|dongle|wireless' } |
+  Sort-Object Class, FriendlyName | ForEach-Object { '{0} | {1} | {2} | {3}' -f $_.Class, $_.FriendlyName, $_.Manufacturer, $_.InstanceId }
+";
+
+    public async Task<string> DiagnoseAsync()
     {
-        var enc = Convert.ToBase64String(Encoding.Unicode.GetBytes(Script));
+        try { return await Task.Run(() => RunPowerShell(DiagScript)).ConfigureAwait(false); }
+        catch (Exception ex) { return "Помилка: " + ex.Message; }
+    }
+
+    private static string RunPowerShell(string script = Script)
+    {
+        var enc = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
         var psi = new ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {enc}")
         {
             CreateNoWindow = true,

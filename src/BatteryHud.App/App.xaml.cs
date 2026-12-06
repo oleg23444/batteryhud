@@ -82,7 +82,7 @@ public partial class App : Application
 
     private void OpenSettings()
     {
-        _settings ??= new SettingsWindow(_cfg, Changed, () => _ = ScanAsync(), Diagnostics,
+        _settings ??= new SettingsWindow(_cfg, Changed, () => _ = ScanAsync(), DiagnosticsAsync,
             () => _overlay.ResetPosition(), on => _overlay.SetDragMode(on));
         _settings.RebuildDevices();
         _settings.Show();
@@ -90,11 +90,15 @@ public partial class App : Application
         _settings.Activate();
     }
 
-    private string Diagnostics() =>
-        "Знайдено пристроїв: " + _readings.Count +
-        "\n" + string.Join("\n", _readings.Select(r => $"  {r.Name}: {(r.Percent is int p ? p + "%" : "заряд невідомий")}, {(r.Connected ? "підключено" : "не підключено")}")) +
-        (_scanner.LastError.Length > 0 ? "\nПомилка: " + _scanner.LastError : "") +
-        "\n\nСирий вивід сканера:\n" + (_scanner.LastRaw.Length > 0 ? _scanner.LastRaw : "(порожньо)");
+    private async Task<string> DiagnosticsAsync()
+    {
+        var devices = await _scanner.DiagnoseAsync();
+        return "Знайдено пристроїв із зарядом: " + _readings.Count +
+            "\n" + string.Join("\n", _readings.Select(r => $"  {r.Name}: {(r.Percent is int p ? p + "%" : "заряд невідомий")}, {(r.Connected ? "підключено" : "не підключено")}")) +
+            (_scanner.LastError.Length > 0 ? "\nПомилка: " + _scanner.LastError : "") +
+            "\n\nСирий вивід сканера:\n" + (_scanner.LastRaw.Length > 0 ? _scanner.LastRaw : "(порожньо)") +
+            "\n\nУсі пристрої (клас | назва | виробник | ID):\n" + (devices.Length > 0 ? devices : "(порожньо)");
+    }
 
     protected override void OnExit(ExitEventArgs e)
     {

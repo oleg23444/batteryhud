@@ -9,7 +9,7 @@ BUILD="$(mktemp -d)"; trap 'rm -rf "$BUILD"' EXIT
 dotnet test tests/BatteryHud.Core.Tests -c Release --nologo -v q
 dotnet publish src/BatteryHud.App -c Release -r win-x64 --self-contained \
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
-  -p:PublishReadyToRun=true -p:Version="$VERSION" -p:DebugType=none -o "$BUILD/pub" --nologo -v q
+  -p:PublishReadyToRun=false -p:EnableCompressionInSingleFile=true -p:Version="$VERSION" -p:DebugType=none -o "$BUILD/pub" --nologo -v q
 mkdir -p "$DEST/Версії/$VERSION"
 cp "$BUILD/pub/ЗарядПристроїв.exe" "$DEST/ЗарядПристроїв.exe"
 cp "$BUILD/pub/ЗарядПристроїв.exe" "$DEST/Версії/$VERSION/"

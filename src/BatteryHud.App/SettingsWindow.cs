@@ -10,13 +10,13 @@ public sealed class SettingsWindow : Window
     private readonly AppConfig _cfg;
     private readonly Action _changed;
     private readonly Action _scanNow;
-    private readonly Func<string> _diagnostics;
+    private readonly Func<Task<string>> _diagnostics;
     private readonly Action _resetPos;
     private readonly Action<bool> _moveMode;
     private readonly StackPanel _devices = new();
     private bool _building;
 
-    public SettingsWindow(AppConfig cfg, Action changed, Action scanNow, Func<string> diagnostics, Action resetPos, Action<bool> moveMode)
+    public SettingsWindow(AppConfig cfg, Action changed, Action scanNow, Func<Task<string>> diagnostics, Action resetPos, Action<bool> moveMode)
     {
         _cfg = cfg; _changed = changed; _scanNow = scanNow; _diagnostics = diagnostics; _resetPos = resetPos; _moveMode = moveMode;
         Title = "Заряд пристроїв — налаштування";
@@ -104,9 +104,9 @@ public sealed class SettingsWindow : Window
         _building = false;
     }
 
-    private void ShowDiagnostics()
+    private async void ShowDiagnostics()
     {
-        var text = _diagnostics();
+        var text = await _diagnostics();
         try { Clipboard.SetText(text); } catch { }
         MessageBox.Show(this, text + "\n\n(Скопійовано в буфер обміну.)", "Діагностика", MessageBoxButton.OK, MessageBoxImage.Information);
     }
