@@ -99,6 +99,9 @@ public sealed class SettingsWindow : Window
             _nav.Children.Add(b);
         }
         _nav.Children.Add(new TextBlock { Text = "Версія " + _host.Version, Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(8, 16, 0, 0) });
+        var gh = new Button { Content = "GitHub ↗", Style = S("Nav") };
+        gh.Click += (_, _) => UpdateService.OpenGitHub();
+        _nav.Children.Add(gh);
 
         _page.Children.Clear();
         switch (page)
@@ -341,12 +344,53 @@ public sealed class SettingsWindow : Window
         Slider("Перевіряти заряд раз на", 10, 600, Cfg.IntervalSeconds, v => Cfg.IntervalSeconds = (int)Math.Round(v), v => $"{v:0} с", 10);
 
         Section("Оновлення");
-        Hint("Щоб оновити, запусти новий файл «Voltglance-Setup»: він сам закриє стару версію й замінить її. Налаштування збережуться.");
+        Toggle("Шукати оновлення на GitHub", Cfg.CheckUpdates, v => Cfg.CheckUpdates = v, "Раз на добу; про нову версію скаже сповіщення");
+        UpdateBlock();
 
         Section("Щось не показується?");
         var diag = Button("Діагностика", ShowDiagnostics);
         diag.HorizontalAlignment = HorizontalAlignment.Left;
         _page.Children.Add(diag);
+    }
+
+    private void UpdateBlock()
+    {
+        var status = new TextBlock { Foreground = Brush("#8E94A6"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10), Text = "Установлена версія " + _host.Version + "." };
+        var panel = new WrapPanel();
+        var check = Button("Перевірити оновлення", () => { });
+        var install = Button("Встановити", () => { });
+        install.Visibility = Visibility.Collapsed;
+        var page = Button("Що нового ↗", () => { });
+        page.Visibility = Visibility.Collapsed;
+        ReleaseInfo? found = null;
+
+        check.Click += async (_, _) =>
+        {
+            check.IsEnabled = false; status.Text = "Перевіряю…";
+            var r = await UpdateService.LatestAsync();
+            check.IsEnabled = true;
+            if (r is null) { status.Text = "Не вдалося зв'язатися з GitHub. Перевір інтернет."; return; }
+            if (!UpdateCheck.TryParseVersion(_host.Version, out var cur) || !UpdateCheck.IsNewer(r.Version, cur)) { status.Text = $"У тебе остання версія ({_host.Version})."; return; }
+            found = r;
+            var notes = r.Notes.Length > 600 ? r.Notes[..600] + "…" : r.Notes;
+            status.Text = $"Є нова версія {r.Version.ToString(3)}.\n{notes}";
+            install.Visibility = r.AssetUrl is null ? Visibility.Collapsed : Visibility.Visible;
+            page.Visibility = Visibility.Visible;
+        };
+        install.Click += async (_, _) =>
+        {
+            if (found is null) return;
+            install.IsEnabled = false; status.Text = "Завантажую оновлення…";
+            var error = await UpdateService.InstallAsync(found);
+            if (error is not null) { status.Text = error; install.IsEnabled = true; }
+            else status.Text = "Встановлюю. Програма сама перезапуститься за кілька секунд.";
+        };
+        page.Click += (_, _) => { if (found is not null) UpdateService.OpenGitHub(found.PageUrl); };
+
+        _page.Children.Add(status);
+        panel.Children.Add(check); panel.Children.Add(install); panel.Children.Add(page);
+        _page.Children.Add(panel);
+        Hint("Налаштування під час оновлення зберігаються. Історія версій і вихідний код — на GitHub.");
     }
 
     private async void ShowDiagnostics()

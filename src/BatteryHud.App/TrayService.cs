@@ -39,6 +39,7 @@ public sealed class TrayService : IDisposable
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add("Налаштування…", null, (_, _) => openSettings());
             _menu.Items.Add("Оновити зараз", null, (_, _) => app.Scan());
+            _menu.Items.Add("GitHub ↗", null, (_, _) => UpdateService.OpenGitHub());
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add("Вийти", null, (_, _) => exit());
             e.Cancel = false;

@@ -49,6 +49,10 @@ dotnet publish src/BatteryHud.App -c Release -r win-x64 --self-contained
 
 Інсталятор збирається через NSIS (`tools/installer.nsi`, скрипт `tools/publish.sh`).
 
+## Історія версій
+
+Усе нове — у [CHANGELOG.md](CHANGELOG.md) і на сторінці [Releases](../../releases). Програма сама повідомляє про нові версії й оновлюється в один клік.
+
 ## Відомі обмеження
 
 - Плашку не видно над іграми в ексклюзивному повноекранному режимі.

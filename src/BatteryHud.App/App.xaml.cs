@@ -87,6 +87,26 @@ public partial class App : Application, ISettingsHost
         Refresh();
         Scan();
         if (firstRun || e.Args.Contains("--settings")) OpenSettings();
+
+        // Раз на добу (перша перевірка через хвилину після старту) питаємо GitHub, чи є нова версія.
+        _updateTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+        _updateTimer.Tick += async (_, _) =>
+        {
+            _updateTimer.Interval = TimeSpan.FromHours(24);
+            if (_cfg.CheckUpdates) await CheckForUpdateAsync();
+        };
+        _updateTimer.Start();
+    }
+
+    private DispatcherTimer _updateTimer = null!;
+    private Version? _announced;
+
+    private async Task CheckForUpdateAsync()
+    {
+        var r = await UpdateService.LatestAsync();
+        if (r is null || !UpdateCheck.TryParseVersion(Version, out var cur) || !UpdateCheck.IsNewer(r.Version, cur) || r.Version == _announced) return;
+        _announced = r.Version;
+        _tray.Notify("Є оновлення Voltglance", $"Версія {r.Version.ToString(3)}. Натисни, щоб відкрити налаштування → Загальне → Оновлення.");
     }
 
     private void Save() { try { _store.Save(_cfg); } catch { } }

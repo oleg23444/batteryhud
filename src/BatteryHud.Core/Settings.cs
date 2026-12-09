@@ -113,6 +113,8 @@ public sealed class AppConfig
     public bool AirPods { get; set; } = true;
     public int IntervalSeconds { get; set; } = 60;
     public bool Autostart { get; set; } = true;
+    /// <summary>Раз на добу дивитись на GitHub, чи є нова версія, і сповіщати про неї.</summary>
+    public bool CheckUpdates { get; set; } = true;
     public Dictionary<string, DeviceSetting> Devices { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     private static Surface DefaultWidget()
