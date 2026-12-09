@@ -1,45 +1,73 @@
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using BatteryHud.Core;
 
 namespace BatteryHud.App;
 
+/// <summary>Значок біля годинника: клік — налаштування, правий клік — швидке меню.</summary>
 public sealed class TrayService : IDisposable
 {
     private readonly NotifyIcon _icon;
-    private readonly ToolStripMenuItem _showItem;
+    private readonly ContextMenuStrip _menu = new();
 
-    public TrayService(Action openSettings, Action<bool> setVisible, Func<bool> getVisible, Action scanNow, Action exit)
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
+
+    public TrayService(App app, Action openSettings, Action exit)
     {
-        _showItem = new ToolStripMenuItem("Показувати плашку") { CheckOnClick = true };
-        _showItem.Click += (_, _) => setVisible(_showItem.Checked);
-        var menu = new ContextMenuStrip();
-        menu.Items.Add(_showItem);
-        menu.Items.Add("Налаштування…", null, (_, _) => openSettings());
-        menu.Items.Add("Оновити зараз", null, (_, _) => scanNow());
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Вийти", null, (_, _) => exit());
-        menu.Opening += (_, _) => _showItem.Checked = getVisible();
-
-        _icon = new NotifyIcon { Icon = MakeIcon(), Text = "Заряд пристроїв", Visible = true, ContextMenuStrip = menu };
-        _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) setVisible(!getVisible()); };
-        _icon.DoubleClick += (_, _) => openSettings();
-    }
-
-    private static Icon MakeIcon()
-    {
-        using var bmp = new Bitmap(32, 32);
-        using (var g = Graphics.FromImage(bmp))
+        ToolStripMenuItem Check(string text, bool value, Action<bool> set)
         {
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            g.Clear(Color.Transparent);
-            using var body = new Pen(Color.White, 2.5f);
-            g.DrawRectangle(body, 3, 9, 22, 14);
-            g.FillRectangle(Brushes.White, 26, 13, 3, 6);
-            using var fill = new SolidBrush(Color.FromArgb(76, 209, 122));
-            g.FillRectangle(fill, 6, 12, 14, 8);
+            var item = new ToolStripMenuItem(text.Replace("&", "&&")) { CheckOnClick = true, Checked = value };
+            item.Click += (_, _) => { set(item.Checked); app.ChangedFromMenu(); };
+            return item;
         }
-        return Icon.FromHandle(bmp.GetHicon());
+
+        _menu.Opening += (_, e) =>
+        {
+            var cfg = app.Config;
+            _menu.Items.Clear();
+            _menu.Items.Add(Check("Плашка поверх вікон", cfg.Overlay.Enabled, v => cfg.Overlay.Enabled = v));
+            _menu.Items.Add(Check("Віджет на робочому столі", cfg.Widget.Enabled, v => cfg.Widget.Enabled = v));
+            // Відкріпити = можна тягати: заодно вимикаємо «кліки крізь».
+            void Pin(Surface s, bool pinned) { s.Locked = pinned; if (!pinned) s.ClickThrough = false; }
+            _menu.Items.Add(Check("Закріпити плашку", cfg.Overlay.Locked, v => Pin(cfg.Overlay, v)));
+            _menu.Items.Add(Check("Закріпити віджет", cfg.Widget.Locked, v => Pin(cfg.Widget, v)));
+            var devices = new ToolStripMenuItem("Пристрої") { Enabled = cfg.Devices.Count > 0 };
+            foreach (var (key, d) in cfg.Devices.OrderBy(x => x.Value.Order))
+                devices.DropDownItems.Add(Check(d.CustomName ?? key, !d.Hidden, v => d.Hidden = !v));
+            _menu.Items.Add(devices);
+            _menu.Items.Add(new ToolStripSeparator());
+            _menu.Items.Add("Налаштування…", null, (_, _) => openSettings());
+            _menu.Items.Add("Оновити зараз", null, (_, _) => app.Scan());
+            _menu.Items.Add(new ToolStripSeparator());
+            _menu.Items.Add("Вийти", null, (_, _) => exit());
+            e.Cancel = false;
+        };
+        _menu.Items.Add("Вийти", null, (_, _) => exit());   // щоб меню відкрилось і вперше
+
+        Icon icon;
+        try { icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? SystemIcons.Application; }
+        catch { icon = SystemIcons.Application; }
+        _icon = new NotifyIcon { Icon = icon, Text = "Voltglance", Visible = true, ContextMenuStrip = _menu };
+        _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) openSettings(); };
+        _icon.BalloonTipClicked += (_, _) => openSettings();
     }
 
-    public void Dispose() { _icon.Visible = false; _icon.Dispose(); }
+    /// <summary>Те саме меню по правому кліку на плашці чи віджеті.</summary>
+    public void ShowMenu()
+    {
+        _menu.Show(Cursor.Position);
+        SetForegroundWindow(_menu.Handle);   // інакше меню не закривається кліком повз нього
+    }
+
+    public void SetTooltip(IEnumerable<string> lines)
+    {
+        var text = string.Join("\n", lines);
+        if (text.Length == 0) text = "Voltglance";
+        _icon.Text = text.Length > 127 ? text[..126] + "…" : text;
+    }
+
+    public void Notify(string title, string text) => _icon.ShowBalloonTip(5000, title, text, ToolTipIcon.Warning);
+
+    public void Dispose() { _icon.Visible = false; _icon.Dispose(); _menu.Dispose(); }
 }
