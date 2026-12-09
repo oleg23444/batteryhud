@@ -17,6 +17,12 @@ public static class Styles
     {
         ("dark", "Темна"), ("light", "Світла"), ("neon", "Неон"), ("sunset", "Захід сонця")
     };
+
+    /// <summary>Вигляд самої програми (вікно налаштувань).</summary>
+    public static readonly (string Id, string Title)[] AppThemes =
+    {
+        ("night", "Ніч"), ("light", "День"), ("ocean", "Океан"), ("amethyst", "Аметист")
+    };
 }
 
 /// <summary>Вигляд однієї поверхні: плашки поверх вікон або віджета на робочому столі.</summary>
@@ -111,6 +117,8 @@ public sealed class AppConfig
     public bool HideInFullscreen { get; set; }
     public bool Hotkey { get; set; } = true;
     public bool AirPods { get; set; } = true;
+    /// <summary>Вигляд самої програми (вікна налаштувань): night, light, ocean, amethyst.</summary>
+    public string AppTheme { get; set; } = "night";
     public int IntervalSeconds { get; set; } = 60;
     public bool Autostart { get; set; } = true;
     /// <summary>Раз на добу дивитись на GitHub, чи є нова версія, і сповіщати про неї.</summary>
@@ -130,6 +138,7 @@ public sealed class AppConfig
         Widget ??= DefaultWidget();
         Overlay.Normalize();
         Widget.Normalize();
+        if (!Styles.AppThemes.Any(t => t.Id == AppTheme)) AppTheme = "night";
         LowPercent = Math.Clamp(LowPercent, 1, 90);
         MidPercent = Math.Clamp(MidPercent, LowPercent, 99);
         IntervalSeconds = Math.Clamp(IntervalSeconds, 10, 3600);

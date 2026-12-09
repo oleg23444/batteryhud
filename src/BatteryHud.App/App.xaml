@@ -3,19 +3,36 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              ShutdownMode="OnExplicitShutdown">
     <Application.Resources>
+        <!-- Кольори за замовчуванням (тема «Ніч»); потім їх підміняє AppTheme -->
+        <SolidColorBrush x:Key="Bg" Color="#12141C" />
+        <SolidColorBrush x:Key="Side" Color="#0D0F15" />
+        <SolidColorBrush x:Key="Card" Color="#191C27" />
+        <SolidColorBrush x:Key="Line" Color="#262A38" />
+        <SolidColorBrush x:Key="Text" Color="#ECEEF5" />
+        <SolidColorBrush x:Key="Muted" Color="#8E94A6" />
+        <SolidColorBrush x:Key="Words" Color="#B8BDD0" />
+        <SolidColorBrush x:Key="Accent" Color="#4FF0A8" />
+        <SolidColorBrush x:Key="AccentBg" Color="#17282A" />
+        <SolidColorBrush x:Key="Hover" Color="#4A5068" />
+        <SolidColorBrush x:Key="TipBg" Color="#1A1D29" />
+        <SolidColorBrush x:Key="TipLine" Color="#3A3F55" />
+        <SolidColorBrush x:Key="Track" Color="#383D4E" />
+        <SolidColorBrush x:Key="Input" Color="#10121A" />
+        <SolidColorBrush x:Key="InputLine" Color="#343A4E" />
+        <SolidColorBrush x:Key="SwitchOn" Color="#2BDBBB" />
         <!-- Перемикач, як у Windows 11 -->
         <Style x:Key="Switch" TargetType="CheckBox">
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
-                        <Border x:Name="track" Width="42" Height="23" CornerRadius="11.5" Background="#383D4E">
+                        <Border x:Name="track" Width="42" Height="23" CornerRadius="11.5" Background="{DynamicResource Track}">
                             <Ellipse x:Name="dot" Width="17" Height="17" Fill="White" HorizontalAlignment="Left" Margin="3,0,3,0" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="dot" Property="HorizontalAlignment" Value="Right" />
-                                <Setter TargetName="track" Property="Background" Value="#2BDBBB" />
+                                <Setter TargetName="track" Property="Background" Value="{DynamicResource SwitchOn}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -24,9 +41,9 @@
         </Style>
 
         <Style x:Key="Flat" TargetType="Button">
-            <Setter Property="Foreground" Value="#ECEEF5" />
-            <Setter Property="Background" Value="#191C27" />
-            <Setter Property="BorderBrush" Value="#262A38" />
+            <Setter Property="Foreground" Value="{DynamicResource Text}" />
+            <Setter Property="Background" Value="{DynamicResource Card}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
             <Setter Property="BorderThickness" Value="1.5" />
             <Setter Property="Padding" Value="14,7" />
             <Setter Property="Margin" Value="0,0,8,8" />
@@ -40,11 +57,11 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="b" Property="BorderBrush" Value="#4A5068" />
+                                <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Hover}" />
                             </Trigger>
                             <Trigger Property="Tag" Value="on">
-                                <Setter TargetName="b" Property="BorderBrush" Value="#4FF0A8" />
-                                <Setter TargetName="b" Property="Background" Value="#17282A" />
+                                <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Accent}" />
+                                <Setter TargetName="b" Property="Background" Value="{DynamicResource AccentBg}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -61,10 +78,10 @@
         </Style>
 
         <Style TargetType="TextBox">
-            <Setter Property="Foreground" Value="#ECEEF5" />
-            <Setter Property="Background" Value="#10121A" />
-            <Setter Property="BorderBrush" Value="#343A4E" />
-            <Setter Property="CaretBrush" Value="#ECEEF5" />
+            <Setter Property="Foreground" Value="{DynamicResource Text}" />
+            <Setter Property="Background" Value="{DynamicResource Input}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource InputLine}" />
+            <Setter Property="CaretBrush" Value="{DynamicResource Text}" />
             <Setter Property="Padding" Value="6,4" />
         </Style>
     </Application.Resources>

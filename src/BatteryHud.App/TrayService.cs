@@ -13,7 +13,7 @@ public sealed class TrayService : IDisposable
 
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
 
-    public TrayService(App app, Action openSettings, Action exit)
+    public TrayService(App app, Action<string?> openSettings, Action exit)
     {
         ToolStripMenuItem Check(string text, bool value, Action<bool> set)
         {
@@ -37,8 +37,9 @@ public sealed class TrayService : IDisposable
                 devices.DropDownItems.Add(Check(d.CustomName ?? key, !d.Hidden, v => d.Hidden = !v));
             _menu.Items.Add(devices);
             _menu.Items.Add(new ToolStripSeparator());
-            _menu.Items.Add("Налаштування…", null, (_, _) => openSettings());
+            _menu.Items.Add("Налаштування…", null, (_, _) => openSettings(null));
             _menu.Items.Add("Оновити зараз", null, (_, _) => app.Scan());
+            _menu.Items.Add("Відгук або ідея…", null, (_, _) => openSettings("feedback"));
             _menu.Items.Add("GitHub ↗", null, (_, _) => UpdateService.OpenGitHub());
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add("Вийти", null, (_, _) => exit());
@@ -50,8 +51,8 @@ public sealed class TrayService : IDisposable
         try { icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? SystemIcons.Application; }
         catch { icon = SystemIcons.Application; }
         _icon = new NotifyIcon { Icon = icon, Text = "Voltglance", Visible = true, ContextMenuStrip = _menu };
-        _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) openSettings(); };
-        _icon.BalloonTipClicked += (_, _) => openSettings();
+        _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) openSettings(null); };
+        _icon.BalloonTipClicked += (_, _) => openSettings(null);
     }
 
     /// <summary>Те саме меню по правому кліку на плашці чи віджеті.</summary>

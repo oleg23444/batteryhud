@@ -73,6 +73,8 @@ public sealed class Scanner
     public string LastError { get; private set; } = "";
     public string MouseLog { get; private set; } = "";
     public string AirPodsLog { get; private set; } = "";
+    public string GattLog { get; private set; } = "";
+    public string GamepadLog { get; private set; } = "";
     public List<PnpNode> LastNodes { get; private set; } = new();
 
     public async Task<List<DeviceReading>> ScanAsync(bool airPods)
@@ -106,6 +108,22 @@ public sealed class Scanner
             if (reading is not null) list.Add(reading);
         }
         catch (Exception ex) { MouseLog = "Помилка: " + ex.Message; }
+
+        try
+        {
+            var (pads, log) = GamepadReader.Read();
+            GamepadLog = log;
+            list.AddRange(pads.Where(r => !list.Any(x => x.Name.Equals(r.Name, StringComparison.OrdinalIgnoreCase))));
+        }
+        catch (Exception ex) { GamepadLog = "Помилка: " + ex.Message; }
+
+        try
+        {
+            var (le, log) = await GattBattery.ReadAsync(list).ConfigureAwait(false);
+            GattLog = log;
+            list.AddRange(le);
+        }
+        catch (Exception ex) { GattLog = "Помилка: " + ex.Message; }
 
         if (Laptop() is { } laptop) list.Add(laptop);
         return list;

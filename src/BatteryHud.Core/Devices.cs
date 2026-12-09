@@ -42,6 +42,31 @@ public static class PnpMerger
     }
 }
 
+public static class Undetected
+{
+    private static readonly string[] Human = { "mouse", "keyboard", "controller", "gamepad", "миш", "клав", "headset", "headphone", "earbud", "buds", "speaker" };
+
+    /// <summary>Пристрої, які Windows бачить, але заряду не віддає: для звіту «мого пристрою немає». Без адрес і серійників.</summary>
+    public static List<string> Find(IReadOnlyList<PnpNode> nodes, IReadOnlyList<DeviceReading> shown)
+    {
+        var result = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var g in nodes.GroupBy(n => PnpMerger.Address(n.Id) ?? PnpMerger.CleanName(n.Name), StringComparer.OrdinalIgnoreCase))
+        {
+            if (g.Any(n => n.Battery is >= 0 and <= 100)) continue;
+            foreach (var n in g)
+            {
+                var bluetooth = n.Id.StartsWith(@"BTHENUM\DEV_", StringComparison.OrdinalIgnoreCase) || n.Id.StartsWith(@"BTHLE\DEV_", StringComparison.OrdinalIgnoreCase);
+                var name = PnpMerger.CleanName(n.Name);
+                var hid = n.Id.StartsWith(@"HID\", StringComparison.OrdinalIgnoreCase) && Human.Any(w => name.Contains(w, StringComparison.OrdinalIgnoreCase));
+                if (name.Length == 0 || !(bluetooth || hid)) continue;
+                if (shown.Any(r => r.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) continue;
+                result.Add($"{Feedback.Redact(name)} · {Feedback.DeviceClass(n.Id)} · {(n.Connected switch { true => "підключено", false => "не підключено", _ => "стан невідомий" })}");
+            }
+        }
+        return result.Take(30).ToList();
+    }
+}
+
 public static class DeviceIcons
 {
     public static readonly string[] Kinds = { "mouse", "headphones", "earbuds", "laptop", "keyboard", "gamepad", "phone", "watch", "speaker", "battery" };
@@ -55,7 +80,7 @@ public static class DeviceIcons
         if (Has("mouse", "миш", "attack shark", "mx ", "g502", "g pro")) return "mouse";
         if (Has("keyboard", "клав")) return "keyboard";
         if (Has("ноутбук", "laptop")) return "laptop";
-        if (Has("controller", "gamepad", "dualsense", "xbox", "джойст")) return "gamepad";
+        if (Has("controller", "gamepad", "dualsense", "xbox", "джойст", "геймпад")) return "gamepad";
         if (Has("watch", "годин")) return "watch";
         if (Has("speaker", "колонк")) return "speaker";
         if (Has("phone", "телефон")) return "phone";

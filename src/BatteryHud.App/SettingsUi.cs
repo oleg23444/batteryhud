@@ -19,6 +19,9 @@ public interface ISettingsHost
     string TimeLeft(string key);
     void SetMoveMode(bool desktop, bool on);
     Task<string> DiagnoseAsync();
+    /// <summary>Короткий звіт без адрес і серійників — для форми відгуку. Повний текст копіюється в буфер.</summary>
+    (string Short, string Full) FeedbackReport();
+    string OsText { get; }
 }
 
 public sealed class SettingsWindow : Window
@@ -26,7 +29,7 @@ public sealed class SettingsWindow : Window
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
 
     private static readonly (string Id, string Title)[] Pages =
-        { ("overlay", "Плашка"), ("widget", "Віджет"), ("devices", "Пристрої"), ("colors", "Кольори"), ("general", "Загальне") };
+        { ("home", "Головна"), ("overlay", "Плашка"), ("widget", "Віджет"), ("devices", "Пристрої"), ("colors", "Кольори"), ("general", "Програма"), ("feedback", "Відгуки й ідеї") };
 
     private static readonly string[] Swatches = { "#4FF0A8", "#12B76A", "#19C6D8", "#4D8DFF", "#A77BFF", "#FF4FD8", "#FF6B7D", "#FF3D54", "#FF9F45", "#FFD166", "#FFFFFF" };
 
@@ -34,7 +37,8 @@ public sealed class SettingsWindow : Window
     private readonly StackPanel _nav = new() { Margin = new Thickness(10, 14, 10, 10) };
     private readonly StackPanel _page = new() { Margin = new Thickness(22, 18, 22, 22) };
     private readonly ScrollViewer _scroll;
-    private string _current = "overlay";
+    private string _current = "home";
+    private readonly Border _live = new() { Visibility = Visibility.Collapsed, Padding = new Thickness(22, 12, 22, 12) };
     private string? _editing;
     private bool _moving;
 
@@ -44,30 +48,45 @@ public sealed class SettingsWindow : Window
         Title = "Voltglance";
         Width = 760; Height = 640; MinWidth = 640; MinHeight = 440;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Background = Brush("#12141C");
-        Foreground = Brush("#ECEEF5");
+        SetResourceReference(BackgroundProperty, "Bg");
+        SetResourceReference(ForegroundProperty, "Text");
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
         try { Icon = BitmapFrame.Create(new Uri("pack://application:,,,/app.ico")); } catch { }
         SourceInitialized += (_, _) =>
         {
-            var dark = 1;   // темний заголовок вікна у Windows 11
-            DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 20, ref dark, sizeof(int));
+            TitleBar();
         };
         Closing += (_, e) => { e.Cancel = true; StopMoving(); Hide(); };   // програма лишається біля годинника
 
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
-        var side = new Border { Background = Brush("#0D0F15"), Child = _nav };
+        var side = new Border { Child = _nav };
+        side.SetResourceReference(Border.BackgroundProperty, "Side");
         grid.Children.Add(side);
         _scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _page };
-        Grid.SetColumn(_scroll, 1);
-        grid.Children.Add(_scroll);
+        // Праворуч: угорі приколота картинка «як це виглядає», під нею сторінка, що прокручується.
+        var right = new Grid();
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        right.RowDefinitions.Add(new RowDefinition());
+        right.Children.Add(_live);
+        Grid.SetRow(_scroll, 1);
+        right.Children.Add(_scroll);
+        Grid.SetColumn(right, 1);
+        grid.Children.Add(right);
         Content = grid;
         Show(_current);
     }
 
     private AppConfig Cfg => _host.Config;
+
+    private void TitleBar()
+    {
+        var dark = AppTheme.IsDark(Cfg.AppTheme) ? 1 : 0;   // колір заголовка вікна у Windows 11
+        DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 20, ref dark, sizeof(int));
+    }
+
+    private static SolidColorBrush T(string key) => AppTheme.Brush(key);
 
     private static SolidColorBrush Brush(string hex) => new(Palette.Hex(hex));
 
@@ -80,6 +99,8 @@ public sealed class SettingsWindow : Window
         Show(_current);
         _scroll.ScrollToVerticalOffset(offset);
     }
+
+    public void GoTo(string page) { StopMoving(); _editing = null; Show(page); _scroll.ScrollToTop(); }
 
     /// <summary>Після нового сканування: не чіпаємо вікно, якщо користувач саме щось набирає.</summary>
     public void DevicesChanged()
@@ -98,14 +119,18 @@ public sealed class SettingsWindow : Window
             b.Click += (_, _) => { StopMoving(); _editing = null; Show(id); _scroll.ScrollToTop(); };
             _nav.Children.Add(b);
         }
-        _nav.Children.Add(new TextBlock { Text = "Версія " + _host.Version, Foreground = Brushes.Gray, FontSize = 11, Margin = new Thickness(8, 16, 0, 0) });
+        _nav.Children.Add(new TextBlock { Text = "Версія " + _host.Version, Foreground = T("Muted"), FontSize = 11, Margin = new Thickness(8, 16, 0, 0) });
         var gh = new Button { Content = "GitHub ↗", Style = S("Nav") };
         gh.Click += (_, _) => UpdateService.OpenGitHub();
         _nav.Children.Add(gh);
 
         _page.Children.Clear();
+        _look = null;
+        _live.Visibility = Visibility.Collapsed;
         switch (page)
         {
+            case "home": HomePage(); break;
+            case "feedback": FeedbackPage(); break;
             case "overlay": SurfacePage(Cfg.Overlay, false); break;
             case "widget": SurfacePage(Cfg.Widget, true); break;
             case "devices": DevicesPage(); break;
@@ -119,37 +144,46 @@ public sealed class SettingsWindow : Window
     private void SurfacePage(Surface s, bool desktop)
     {
         _look = s;
+        _liveDesktop = desktop;
+        UpdateLive();
         Title_(desktop ? "Віджет на робочому столі" : "Плашка поверх вікон");
+        Hint(desktop
+            ? "Віджет лежить на робочому столі: його видно, коли всі вікна згорнуті. Це більша «красива» версія."
+            : "Плашка завжди зверху всіх вікон — щоб заряд було видно під час роботи чи гри. Зазвичай її роблять маленькою.");
         Toggle(desktop ? "Показувати віджет" : "Показувати плашку", s.Enabled, v => s.Enabled = v,
             desktop ? "Лежить на робочому столі, вікна його закривають" : "Завжди зверху всіх вікон");
 
-        Section("Стиль");
+        Section("Стиль — як виглядає");
+        Hint("Наведи мишку на варіант — побачиш, як він виглядатиме. Клікни, щоб вибрати.");
         Chips(Styles.All, s.Style, id => { s.UseStyle(id); Apply(); Refresh(); }, id => Gallery(("", Picture(Styled(s, id)))));
-        Section("Тема");
+        Section("Кольорова тема");
         Chips(Styles.Themes, s.Theme, id => { s.Theme = id; Apply(); Refresh(); }, id => Gallery(("", Picture(Themed(s, id)))));
 
         Section("Що показувати");
-        Toggle("Значки", s.ShowIcons, v => s.ShowIcons = v, null, (c, v) => c.ShowIcons = v);
-        Toggle("Назви пристроїв", s.ShowNames, v => s.ShowNames = v, null, (c, v) => c.ShowNames = v);
-        Toggle("Цифри заряду", s.ShowPercent, v => s.ShowPercent = v, null, (c, v) => c.ShowPercent = v);
-        Toggle("Знак %", s.ShowSign, v => s.ShowSign = v, null, (c, v) => c.ShowSign = v);
-        Toggle("Смужка / кільце / рівень", s.ShowBars, v => s.ShowBars = v, null, (c, v) => c.ShowBars = v);
-        Toggle("Розташувати стовпчиком", s.Vertical, v => s.Vertical = v, null, (c, v) => c.Vertical = v);
+        Hint("Прибери зайве, щоб лишилось тільки потрібне: наприклад, лише значок і цифри.");
+        Toggle("Значки", s.ShowIcons, v => s.ShowIcons = v, "Маленька картинка пристрою: миша, навушники…", (c, v) => c.ShowIcons = v);
+        Toggle("Назви пристроїв", s.ShowNames, v => s.ShowNames = v, "Текст біля значка. Свою назву можна дати на сторінці «Пристрої»", (c, v) => c.ShowNames = v);
+        Toggle("Цифри заряду", s.ShowPercent, v => s.ShowPercent = v, "Скільки відсотків лишилось", (c, v) => c.ShowPercent = v);
+        Toggle("Знак %", s.ShowSign, v => s.ShowSign = v, "Без знака виходить коротше: 82 замість 82%", (c, v) => c.ShowSign = v);
+        Toggle("Смужка / кільце / рівень", s.ShowBars, v => s.ShowBars = v, "Графічний індикатор заряду", (c, v) => c.ShowBars = v);
+        Toggle("Розташувати стовпчиком", s.Vertical, v => s.Vertical = v, "Пристрої один під одним замість одного ряду", (c, v) => c.Vertical = v);
 
         Section("Розміри");
-        Slider("Загальний розмір", 0.5, 3, s.Scale, v => s.Scale = v, null, 0.05, (c, v) => c.Scale = v);
+        Hint("Загальний розмір міняє все разом. Решта повзунків підганяють окремі частини.");
+        Slider("Загальний розмір", 0.5, 3, s.Scale, v => s.Scale = v, null, 0.05, (c, v) => c.Scale = v, "Усе стає більшим чи меншим одразу. Можна й коліщатком мишки над плашкою");
         Slider("Значки", 0.5, 2.5, s.IconScale, v => s.IconScale = v, null, 0.05, (c, v) => c.IconScale = v);
         Slider("Назви", 0.5, 2.5, s.NameScale, v => s.NameScale = v, null, 0.05, (c, v) => c.NameScale = v);
         Slider("Цифри", 0.5, 2.5, s.PercentScale, v => s.PercentScale = v, null, 0.05, (c, v) => c.PercentScale = v);
-        Slider("Відстані", 0, 3, s.Spacing, v => s.Spacing = v, null, 0.05, (c, v) => c.Spacing = v);
-        Slider("Заокруглення", 0, 2, s.Rounding, v => s.Rounding = v, null, 0.05, (c, v) => c.Rounding = v);
+        Slider("Відстані", 0, 3, s.Spacing, v => s.Spacing = v, null, 0.05, (c, v) => c.Spacing = v, "Проміжки між пристроями");
+        Slider("Заокруглення", 0, 2, s.Rounding, v => s.Rounding = v, null, 0.05, (c, v) => c.Rounding = v, "Від гострих кутів до круглих");
         if (s.Style == "tiles") Slider("Плиток у ряду", 1, 6, s.Columns, v => s.Columns = (int)Math.Round(v), v => $"{Math.Round(v):0}", 1, (c, v) => c.Columns = (int)Math.Round(v));
 
         Section("Прозорість");
-        Slider("Усе разом", 0.15, 1, s.Opacity, v => s.Opacity = v, null, 0.05, (c, v) => c.Opacity = v);
-        Slider("Тільки фон (0 — без фону)", 0, 1, s.Background, v => s.Background = v, null, 0.05, (c, v) => c.Background = v);
+        Slider("Усе разом", 0.15, 1, s.Opacity, v => s.Opacity = v, null, 0.05, (c, v) => c.Opacity = v, "Робить напівпрозорим і фон, і текст");
+        Slider("Тільки фон (0 — без фону)", 0, 1, s.Background, v => s.Background = v, null, 0.05, (c, v) => c.Background = v, "Текст лишається чітким, а підкладка зникає");
 
-        Section("Положення й миша");
+        Section("Де стоїть і як керувати");
+        Hint("Вибери кут екрана або перетягни мишкою в будь-яке місце.");
         var corners = new[] { ("0", "Зверху ліворуч"), ("1", "Зверху праворуч"), ("2", "Знизу ліворуч"), ("3", "Знизу праворуч") };
         Chips(corners, s.X is null ? ((int)s.Corner).ToString() : "", id => { s.Corner = (Corner)int.Parse(id); s.X = s.Y = null; Apply(); Refresh(); }, id => CornerMock((Corner)int.Parse(id)));
         var move = Button(_moving ? "Готово" : "Перемістити мишею", () =>
@@ -161,8 +195,8 @@ public sealed class SettingsWindow : Window
         move.Tag = _moving ? "on" : null;
         move.HorizontalAlignment = HorizontalAlignment.Left;
         _page.Children.Add(move);
-        Toggle("Кліки проходять крізь", s.ClickThrough, v => s.ClickThrough = v, "Не заважає мишці, але тоді перетягувати тільки кнопкою вище");
-        Toggle("Закріпити (не перетягувати випадково)", s.Locked, v => s.Locked = v);
+        Toggle("Кліки проходять крізь", s.ClickThrough, v => s.ClickThrough = v, "Мишка «не помічає» плашку й працює з вікнами під нею. Тоді кнопок на плашці не буде: перетягуй кнопкою вище");
+        Toggle("Закріпити (не перетягувати випадково)", s.Locked, v => s.Locked = v, "Те саме робить кнопка-шпилька на самій плашці й пункт у меню біля годинника");
 
         var copy = Button(desktop ? "Взяти вигляд як у плашки" : "Взяти вигляд як у віджета", () =>
         {
@@ -247,7 +281,7 @@ public sealed class SettingsWindow : Window
         names.Children.Add(new TextBlock { Text = d.CustomName ?? key, TextTrimming = TextTrimming.CharacterEllipsis });
         var info = d.LastPercent is int p ? $"останній заряд {p}%" : "заряд ще не читався";
         if (_host.TimeLeft(key) is { Length: > 0 } left) info += $" · вистачить {left}";
-        names.Children.Add(new TextBlock { Text = d.CustomName is null ? info : $"{key} · {info}", Foreground = Brushes.Gray, FontSize = 11 });
+        names.Children.Add(new TextBlock { Text = d.CustomName is null ? info : $"{key} · {info}", Foreground = T("Muted"), FontSize = 11 });
         row.Children.Add(names);
 
         var content = new StackPanel();
@@ -279,7 +313,7 @@ public sealed class SettingsWindow : Window
         var own = new TextBox { Width = 80, Text = d.CustomIcon is { } c && !DeviceIcons.Kinds.Contains(c) ? c : "" };
         own.TextChanged += (_, _) => { d.CustomIcon = string.IsNullOrWhiteSpace(own.Text) ? null : own.Text.Trim(); Apply(); };
         var line = new StackPanel { Orientation = Orientation.Horizontal };
-        line.Children.Add(new TextBlock { Text = "Або свій емодзі (Win + крапка):", Foreground = Brushes.Gray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+        line.Children.Add(new TextBlock { Text = "Або свій емодзі (Win + крапка):", Foreground = T("Muted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
         line.Children.Add(own);
         var forget = Button("Забути пристрій", () => { Cfg.Devices.Remove(key); _editing = null; Apply(); Refresh(); });
         forget.Margin = new Thickness(16, 0, 0, 0);
@@ -331,7 +365,7 @@ public sealed class SettingsWindow : Window
 
     private void GeneralPage()
     {
-        Title_("Загальне");
+        Title_("Програма");
         Toggle("Запускати разом із Windows", Cfg.Autostart, v => { Cfg.Autostart = v; try { Autostart.Apply(v); } catch { } });
         Toggle("Сповіщати про низький заряд", Cfg.Notify, v => Cfg.Notify = v);
         Toggle("Сповіщати, коли ноутбук зарядився", Cfg.NotifyFull, v => Cfg.NotifyFull = v, "Щоб вчасно відключити зарядку");
@@ -355,7 +389,7 @@ public sealed class SettingsWindow : Window
 
     private void UpdateBlock()
     {
-        var status = new TextBlock { Foreground = Brush("#8E94A6"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10), Text = "Установлена версія " + _host.Version + "." };
+        var status = new TextBlock { Foreground = T("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10), Text = "Установлена версія " + _host.Version + "." };
         var panel = new WrapPanel();
         var check = Button("Перевірити оновлення", () => { });
         var install = Button("Встановити", () => { });
@@ -409,19 +443,149 @@ public sealed class SettingsWindow : Window
         _host.SetMoveMode(true, false);
     }
 
+
+    // ───── головна, відгуки, закріплений перегляд ─────
+
+    private bool _liveDesktop;
+
+    /// <summary>Картинка угорі сторінки: оновлюється під час руху повзунків, тож видно, що виходить.</summary>
+    private void UpdateLive()
+    {
+        if (_look is null) { _live.Visibility = Visibility.Collapsed; return; }
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(Gallery(("", Picture(_look.Clone()))));
+        row.Children.Add(new TextBlock
+        {
+            Text = "Так це виглядає зараз.\nЗмінюй налаштування нижче — картинка оновлюється одразу.",
+            Foreground = T("Muted"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 230, Margin = new Thickness(14, 0, 0, 0)
+        });
+        _live.Child = row;
+        _live.Visibility = Visibility.Visible;
+    }
+
+    private static readonly (string Id, string Title, string Style, string Theme)[] Presets =
+    {
+        ("min", "Мінімалістично", "mini", "dark"), ("neat", "Охайно", "card", "dark"),
+        ("bright", "Яскраво", "rings", "neon"), ("day", "Світло", "pill", "light"),
+    };
+
+    private void HomePage()
+    {
+        Title_("Voltglance");
+        Hint("Показує заряд миші, навушників, геймпада й ноутбука просто на екрані. Нижче — найголовніше; решту знайдеш у меню ліворуч.");
+
+        Section("Що зараз на екрані");
+        var pair = new StackPanel { Orientation = Orientation.Horizontal };
+        pair.Children.Add(Gallery(("Плашка поверх вікон", Picture(Cfg.Overlay.Clone()))));
+        pair.Children.Add(new Border { Width = 10 });
+        pair.Children.Add(Gallery(("Віджет на столі", Picture(Cfg.Widget.Clone()))));
+        _page.Children.Add(new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = pair });
+        Toggle("Плашка поверх вікон", Cfg.Overlay.Enabled, v => Cfg.Overlay.Enabled = v, "Маленька, завжди зверху");
+        Toggle("Віджет на робочому столі", Cfg.Widget.Enabled, v => Cfg.Widget.Enabled = v, "Більший, видно на чистому столі");
+
+        Section("Готові вигляди для плашки");
+        Hint("Один клік — і плашка змінюється. Потім можна доробити вручну.");
+        var current = Presets.FirstOrDefault(x => x.Style == Cfg.Overlay.Style && x.Theme == Cfg.Overlay.Theme).Id ?? "";
+        Chips(Presets.Select(x => (x.Id, x.Title)).ToArray(), current, id =>
+        {
+            var preset = Presets.First(x => x.Id == id);
+            Cfg.Overlay.UseStyle(preset.Style); Cfg.Overlay.Theme = preset.Theme;
+            Apply(); Refresh();
+        }, id => { var preset = Presets.First(x => x.Id == id); var c = Cfg.Overlay.Clone(); c.UseStyle(preset.Style); c.Theme = preset.Theme; return Gallery(("", Picture(c))); });
+
+        Section("Вигляд самої програми");
+        Hint("Колір цього вікна. На плашку й віджет не впливає — для них є «Кольорова тема».");
+        Chips(Styles.AppThemes, Cfg.AppTheme, id =>
+        {
+            Cfg.AppTheme = id;
+            AppTheme.Apply(id);
+            TitleBar();
+            Apply(); Refresh();
+        }, id => AppThemeMock(id));
+
+        Section("Не бачиш свій пристрій або щось не так?");
+        var help = new WrapPanel();
+        help.Children.Add(Button("Оновити зараз", _host.Scan));
+        help.Children.Add(Button("Відгуки й ідеї →", () => { _editing = null; Show("feedback"); _scroll.ScrollToTop(); }));
+        _page.Children.Add(help);
+    }
+
+    /// <summary>Мініатюра вікна в кольорах теми.</summary>
+    private static UIElement AppThemeMock(string id)
+    {
+        Brush C(string key) => new SolidColorBrush(Palette.Hex(AppTheme.Color(id, key)));
+        var grid = new Grid { Width = 190, Height = 110 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.Children.Add(new Border { Background = C("Bg"), CornerRadius = new CornerRadius(8), BorderBrush = C("Line"), BorderThickness = new Thickness(1) });
+        grid.Children.Add(new Border { Background = C("Side"), CornerRadius = new CornerRadius(8, 0, 0, 8) });
+        var items = new StackPanel { Margin = new Thickness(8, 12, 0, 0) };
+        for (var i = 0; i < 3; i++) items.Children.Add(new Border { Height = 6, Margin = new Thickness(0, 0, 8, 8), CornerRadius = new CornerRadius(3), Background = i == 0 ? C("Accent") : C("Line") });
+        grid.Children.Add(items);
+        var cards = new StackPanel { Margin = new Thickness(10, 12, 12, 0) };
+        Grid.SetColumn(cards, 1);
+        for (var i = 0; i < 2; i++)
+        {
+            var row = new Grid { Height = 26, Margin = new Thickness(0, 0, 0, 8) };
+            row.Children.Add(new Border { Background = C("Card"), BorderBrush = C("Line"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6) });
+            row.Children.Add(new Border { Width = 22, Height = 11, CornerRadius = new CornerRadius(5.5), Background = C("SwitchOn"), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 8, 0) });
+            row.Children.Add(new Border { Width = 50, Height = 5, CornerRadius = new CornerRadius(2.5), Background = C("Muted"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(8, 0, 0, 0) });
+            cards.Children.Add(row);
+        }
+        grid.Children.Add(cards);
+        return grid;
+    }
+
+    private void FeedbackPage()
+    {
+        Title_("Відгуки й ідеї");
+        Hint("Знайшов помилку, не бачиш свій пристрій або хочеш нову можливість — напиши. Відкриється сторінка на GitHub, де все вже заповнено. " +
+             "Ти бачиш і можеш змінити текст до того, як натиснеш «Створити»: нічого не надсилається само. Потрібен безкоштовний акаунт GitHub.");
+
+        void Ask(string title, string note, string button, string kind, string subject, string label)
+        {
+            var box = new StackPanel();
+            box.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold });
+            box.Children.Add(new TextBlock { Text = note, Foreground = T("Muted"), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 8) });
+            var b = Button(button, () => SendFeedback(kind, subject, label));
+            b.HorizontalAlignment = HorizontalAlignment.Left;
+            b.Margin = new Thickness(0);
+            box.Children.Add(b);
+            _page.Children.Add(Card(box));
+        }
+        Ask("Щось працює не так", "Програма додасть версію Windows і короткий технічний звіт (без адрес Bluetooth і серійних номерів).", "Повідомити про помилку", "bug", "Помилка: ", "bug");
+        Ask("Мого пристрою немає в списку", "Додасться перелік пристроїв, які Windows бачить, але заряд яких не віддає, — так я зможу додати підтримку.", "Мій пристрій не видно", "device", "Підтримка пристрою: ", "device");
+        Ask("Є ідея, як зробити краще", "Опиши, чого не вистачає. Найпопулярніші ідеї я роблю в наступних версіях.", "Запропонувати ідею", "idea", "Ідея: ", "enhancement");
+
+        Section("Інше");
+        var row = new WrapPanel();
+        row.Children.Add(Button("Усі відгуки на GitHub ↗", () => UpdateService.OpenGitHub(Feedback.IssuesUrl)));
+        row.Children.Add(Button("Діагностика", ShowDiagnostics));
+        _page.Children.Add(row);
+        Hint("Діагностика зберігається файлом на робочому столі й копіюється в буфер — на випадок, якщо захочеш надіслати її окремо.");
+    }
+
+    private void SendFeedback(string kind, string subject, string label)
+    {
+        var (shortText, full) = _host.FeedbackReport();
+        try { Clipboard.SetText(full); } catch { }
+        var intro = Feedback.Intro(kind, _host.Version, _host.OsText);
+        UpdateService.OpenGitHub(Feedback.NewIssueUrl(subject, intro, kind == "idea" ? "" : shortText, label));
+    }
+
     // ───── цеглинки ─────
 
-    private void Apply() => _host.Changed();
+    private void Apply() { _host.Changed(); UpdateLive(); }
 
     private void Title_(string text) => _page.Children.Add(new TextBlock { Text = text, FontSize = 20, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 12) });
 
-    private void Section(string text) => _page.Children.Add(new TextBlock { Text = text, Foreground = Brush("#8E94A6"), Margin = new Thickness(2, 14, 0, 8) });
+    private void Section(string text) => _page.Children.Add(new TextBlock { Text = text, Foreground = T("Muted"), Margin = new Thickness(2, 14, 0, 8) });
 
-    private void Hint(string text) => _page.Children.Add(new TextBlock { Text = text, Foreground = Brush("#8E94A6"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
+    private void Hint(string text) => _page.Children.Add(new TextBlock { Text = text, Foreground = T("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
 
     private static Border Card(UIElement child) => new()
     {
-        Background = Brush("#191C27"), BorderBrush = Brush("#262A38"), BorderThickness = new Thickness(1),
+        Background = T("Card"), BorderBrush = T("Line"), BorderThickness = new Thickness(1),
         CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 10, 14, 10), Margin = new Thickness(0, 0, 0, 6), Child = child
     };
 
@@ -467,7 +631,7 @@ public sealed class SettingsWindow : Window
         return p;
     }
 
-    private static TextBlock Words(string text) => new() { Text = text, Foreground = Brush("#B8BDD0"), FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxWidth = 520, Margin = new Thickness(0, 8, 0, 0) };
+    private static TextBlock Words(string text) => new() { Text = text, Foreground = T("Words"), FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxWidth = 520, Margin = new Thickness(0, 8, 0, 0) };
 
     private static UIElement Together(UIElement picture, string text)
     {
@@ -495,7 +659,7 @@ public sealed class SettingsWindow : Window
             };
             var item = new StackPanel { Margin = new Thickness(0, 0, items.Length > 1 ? 10 : 0, 0) };
             item.Children.Add(stage);
-            if (caption.Length > 0) item.Children.Add(new TextBlock { Text = caption, Foreground = Brushes.Gray, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) });
+            if (caption.Length > 0) item.Children.Add(new TextBlock { Text = caption, Foreground = T("Muted"), FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) });
             row.Children.Add(item);
         }
         return row;
@@ -532,7 +696,7 @@ public sealed class SettingsWindow : Window
     /// <summary>Підказка будується лише коли її відкрили, тож вікно налаштувань не гальмує.</summary>
     private void Hover(FrameworkElement target, Func<UIElement?> make, string title)
     {
-        var tip = new ToolTip { Background = Brush("#1A1D29"), BorderBrush = Brush("#3A3F55"), Foreground = Brush("#ECEEF5"), Padding = new Thickness(12), HasDropShadow = true };
+        var tip = new ToolTip { Background = T("TipBg"), BorderBrush = T("TipLine"), Foreground = T("Text"), Padding = new Thickness(12), HasDropShadow = true };
         ToolTipService.SetInitialShowDelay(target, 150);
         ToolTipService.SetShowDuration(target, 20000);
         tip.Opened += (_, _) =>
@@ -560,7 +724,7 @@ public sealed class SettingsWindow : Window
         row.Children.Add(box);
         var label = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         label.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
-        if (note is not null) label.Children.Add(new TextBlock { Text = note, Foreground = Brushes.Gray, FontSize = 11, TextWrapping = TextWrapping.Wrap });
+        if (note is not null) label.Children.Add(new TextBlock { Text = note, Foreground = T("Muted"), FontSize = 11, TextWrapping = TextWrapping.Wrap });
         row.Children.Add(label);
         // Де видно на вигляді — картинка «зараз / буде» і текст; де ні — лише текст «було → буде»
         Hover(row, () =>
@@ -572,14 +736,17 @@ public sealed class SettingsWindow : Window
         _page.Children.Add(Card(row));
     }
 
-    private void Slider(string text, double min, double max, double value, Action<double> set, Func<double, string>? format = null, double step = 0.05, Action<Surface, double>? look = null)
+    private void Slider(string text, double min, double max, double value, Action<double> set, Func<double, string>? format = null, double step = 0.05, Action<Surface, double>? look = null, string? note = null)
     {
         format ??= v => $"{v * 100:0}%";
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(210) });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
-        grid.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+        var caption = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        caption.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
+        if (note is not null) caption.Children.Add(new TextBlock { Text = note, Foreground = T("Muted"), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 8, 0) });
+        grid.Children.Add(caption);
         var slider = new Slider { Minimum = min, Maximum = max, Value = Math.Clamp(value, min, max), TickFrequency = step, IsSnapToTickEnabled = true, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center };
         var label = new TextBlock { Text = format(slider.Value), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         slider.ValueChanged += (_, e) => { set(e.NewValue); label.Text = format(e.NewValue); Apply(); };

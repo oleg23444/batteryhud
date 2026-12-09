@@ -59,9 +59,10 @@ public partial class App : Application, ISettingsHost
         _store = new ConfigStore(ConfigStore.DefaultPath);
         var firstRun = !File.Exists(ConfigStore.DefaultPath);
         _cfg = _store.Load();
+        AppTheme.Apply(_cfg.AppTheme);
         if (_cfg.Autostart) { try { Autostart.Apply(true); } catch { } }   // оновлює шлях після встановлення
 
-        _tray = new TrayService(this, OpenSettings, () => Shutdown());
+        _tray = new TrayService(this, page => OpenSettings(page), () => Shutdown());
 
         // Налаштування пишемо на диск із затримкою, щоб повзунки не смикали його на кожному кроці.
         _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -76,7 +77,7 @@ public partial class App : Application, ISettingsHost
         SystemEvents.PowerModeChanged += OnPowerChanged;
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
 
-        new Thread(() => { while (_showEvent.WaitOne()) Dispatcher.BeginInvoke(OpenSettings); }) { IsBackground = true }.Start();
+        new Thread(() => { while (_showEvent.WaitOne()) Dispatcher.BeginInvoke(() => OpenSettings()); }) { IsBackground = true }.Start();
         new Thread(() => { quit.WaitOne(); Dispatcher.BeginInvoke(() => Shutdown()); }) { IsBackground = true }.Start();
 
         // Невидиме вікно лише для гарячої клавіші Ctrl+Alt+B (показати/сховати плашку).
@@ -106,7 +107,7 @@ public partial class App : Application, ISettingsHost
         var r = await UpdateService.LatestAsync();
         if (r is null || !UpdateCheck.TryParseVersion(Version, out var cur) || !UpdateCheck.IsNewer(r.Version, cur) || r.Version == _announced) return;
         _announced = r.Version;
-        _tray.Notify("Є оновлення Voltglance", $"Версія {r.Version.ToString(3)}. Натисни, щоб відкрити налаштування → Загальне → Оновлення.");
+        _tray.Notify("Є оновлення Voltglance", $"Версія {r.Version.ToString(3)}. Натисни, щоб відкрити налаштування → Програма → Оновлення.");
     }
 
     private void Save() { try { _store.Save(_cfg); } catch { } }
@@ -259,13 +260,36 @@ public partial class App : Application, ISettingsHost
         Refresh();
     }
 
-    public void OpenSettings()
+    public void OpenSettings(string? page = null)
     {
         _settings ??= new SettingsWindow(this);
-        _settings.Refresh();
+        if (page is not null) _settings.GoTo(page);
+        else _settings.Refresh();
         _settings.Show();
         if (_settings.WindowState == WindowState.Minimized) _settings.WindowState = WindowState.Normal;
         _settings.Activate();
+    }
+
+    public string OsText => $"Windows {Environment.OSVersion.Version}";
+
+    /// <summary>Звіт для форми відгуку: без адрес Bluetooth, серійників і імені користувача.</summary>
+    public (string Short, string Full) FeedbackReport()
+    {
+        var shown = _readings.ToList();
+        var short_ = new System.Text.StringBuilder();
+        short_.AppendLine($"Voltglance {Version}, {OsText}");
+        short_.AppendLine("Показано: " + (shown.Count == 0 ? "нічого" : string.Join("; ", shown.Select(r => $"{Feedback.Redact(r.Name)} {(r.Percent is int p ? p + "%" : "?")}"))));
+        var missing = Undetected.Find(_scanner.LastNodes, shown);
+        if (missing.Count > 0) short_.AppendLine("Windows бачить, але без заряду:\n  " + string.Join("\n  ", missing));
+        if (_scanner.LastError.Length > 0) short_.AppendLine("Помилка сканування: " + _scanner.LastError);
+        short_.AppendLine("Миша-приймач: " + First(_scanner.MouseLog));
+        short_.AppendLine("Bluetooth LE: " + First(_scanner.GattLog));
+        short_.AppendLine("Геймпад: " + First(_scanner.GamepadLog));
+        short_.AppendLine("AirPods: " + First(_scanner.AirPodsLog));
+        var full = short_ + "\n--- Повний журнал ---\n" + Feedback.Redact(_scanner.MouseLog + "\n" + _scanner.GattLog + "\n" + _scanner.GamepadLog + "\n" + _scanner.AirPodsLog);
+        return (short_.ToString().TrimEnd(), full);
+
+        static string First(string log) => Feedback.Redact(log.Split('\n').FirstOrDefault() ?? "");
     }
 
     public Task<string> DiagnoseAsync()
@@ -275,6 +299,8 @@ public partial class App : Application, ISettingsHost
             (_scanner.LastError.Length > 0 ? "\nПомилка: " + _scanner.LastError : "") +
             "\n\nМиша Attack Shark:\n" + _scanner.MouseLog +
             "\n\nAirPods:\n" + _scanner.AirPodsLog +
+            "\n\nBluetooth LE (служба Battery):\n" + _scanner.GattLog +
+            "\n\nГеймпади:\n" + _scanner.GamepadLog +
             "\n\nПристрої (назва | батарея | підключено | ID):\n" +
             string.Join("\n", _scanner.LastNodes.OrderBy(n => n.Name).Select(n => $"{n.Name} | {n.Battery} | {n.Connected} | {n.Id}"));
         var saved = ReportFile.Save(text, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
